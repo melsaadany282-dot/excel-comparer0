@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Automatic Column Match & Export Tool</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        /* Font settings, prioritizing Inter */
+        :root {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Hide scrollbar but allow scrolling */
+        .hide-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .hide-scrollbar {
+            -ms-overflow-style: none; /* IE and Edge */
+            scrollbar-width: none; /* Firefox */
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen p-4 md:p-8">
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+    <div class="max-w-4xl mx-auto">
+        <header class="text-center mb-10 p-6 bg-white shadow-lg rounded-2xl">
+            <h1 class="text-3xl font-bold text-indigo-700 mb-2">Automatic Column Match & Export Tool</h1>
+            <p class="text-gray-600">Finds all matching columns and exports the full original data for each pair.</p>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+            <div id="file-a-container" class="bg-white p-6 rounded-xl shadow-md border border-indigo-200">
+                <label for="fileA" class="block text-xl font-semibold text-gray-700 mb-4">File One (A)</label>
+                <input type="file" id="fileA" accept=".xlsx, .xls, .csv" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 transition duration-150">
+            </div>
+
+            <div id="file-b-container" class="bg-white p-6 rounded-xl shadow-md border border-blue-200">
+                <label for="fileB" class="block text-xl font-semibold text-gray-700 mb-4">File Two (B)</label>
+                <input type="file" id="fileB" accept=".xlsx, .xls, .csv" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 transition duration-150">
+            </div>
+        </div>
+        
+        <div class="bg-indigo-50 p-4 rounded-xl shadow-inner mb-8 border border-indigo-300">
+            <p class="text-sm font-bold text-indigo-800">Note: The output file will contain the two <strong>entire original columns</strong> for every matching pair found.</p>
+        </div>
+
+
+        <div class="flex flex-col items-center gap-4">
+            <button id="compareBtn" class="w-full md:w-auto px-8 py-3 text-lg font-bold text-white bg-green-500 rounded-full shadow-lg hover:bg-green-600 focus:outline-none focus:ring-4 focus:ring-green-300 transition duration-200 disabled:opacity-50" disabled>
+                <span id="btnText">Start Comparison</span>
+                <span id="btnSpinner" class="hidden animate-spin h-5 w-5 border-4 border-t-white border-green-200 rounded-full mr-2"></span>
+            </button>
+            
+            <div id="statusMessage" class="min-h-[2rem] text-center text-md font-medium text-gray-600"></div>
+        </div>
+
+        <div id="resultsArea" class="mt-10 p-6 bg-white rounded-xl shadow-xl hidden">
+            <h2 class="text-2xl font-semibold text-gray-700 mb-4 border-b pb-2">Results</h2>
+            <div class="flex items-center justify-between flex-wrap gap-4">
+                <p class="text-xl text-gray-600">Comparison Result: <span id="matchStatus" class="font-bold text-green-600"></span></p>
+                <button id="downloadBtn" class="px-6 py-2 text-base font-semibold text-white bg-indigo-600 rounded-full shadow-md hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-300 transition duration-200 disabled:opacity-50">
+                    Download Report (Excel)
+                </button>
+            </div>
+            
+            <h3 class="text-lg font-semibold text-gray-700 mt-6 mb-3">Matching Column Pairs Found:</h3>
+            <ul id="matchList" class="list-disc list-inside space-y-2 text-gray-800 mb-6">
+                </ul>
+
+            <h3 class="text-lg font-semibold text-gray-700 mt-6 mb-3">Preview of the First 10 Rows of the Report:</h3>
+            <div class="overflow-x-auto border rounded-lg shadow-inner hide-scrollbar">
+                <table id="previewTable" class="min-w-full divide-y divide-gray-200">
+                    <thead class="bg-gray-50 sticky top-0">
+                        </thead>
+                    <tbody class="bg-white divide-y divide-gray-200">
+                        </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Global variables to store data and headers
+        let dataA = [];
+        let dataB = [];
+        let headersA = [];
+        let headersB = [];
+        let resultDataForDownload = []; // This will hold the full data for the Excel file
+
+        // Define main elements
+        const fileAInput = document.getElementById('fileA');
+        const fileBInput = document.getElementById('fileB');
+        const compareBtn = document.getElementById('compareBtn');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const statusMessage = document.getElementById('statusMessage');
+        const resultsArea = document.getElementById('resultsArea');
+        const matchStatus = document.getElementById('matchStatus');
+        const matchList = document.getElementById('matchList');
+        const previewTable = document.getElementById('previewTable');
+        const btnText = document.getElementById('btnText');
+        const btnSpinner = document.getElementById('btnSpinner');
+
+        // **********************************************
+        // 1. Excel File Reading Functions
+        // **********************************************
+        function readFile(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const data = new Uint8Array(e.target.result);
+                        const workbook = XLSX.read(data, { type: 'array' });
+                        const sheetName = workbook.SheetNames[0];
+                        const worksheet = workbook.Sheets[sheetName];
+                        const json = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+                        if (json.length === 0) {
+                            reject(new Error("File is empty or contains no data."));
+                            return;
+                        }
+                        const fileHeaders = json[0];
+                        const fileData = json.slice(1);
+                        resolve({ data: fileData, headers: fileHeaders });
+                    } catch (error) {
+                        reject(new Error(`Error reading or parsing the file: ${error.message}`));
+                    }
+                };
+                reader.onerror = () => reject(new Error("An error occurred while reading the file."));
+                reader.readAsArrayBuffer(file);
+            });
+        }
+
+        // **********************************************
+        // 2. Event Handling and UI Updates
+        // **********************************************
+        async function handleFileInputChange(event, fileType) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            statusMessage.textContent = `Reading File ${fileType}...`;
+            compareBtn.disabled = true;
+
+            try {
+                const { data, headers } = await readFile(file);
+                if (fileType === 'A') {
+                    dataA = data;
+                    headersA = headers;
+                } else {
+                    dataB = data;
+                    headersB = headers;
+                }
+                statusMessage.textContent = `File ${fileType} read successfully.`;
+            } catch (error) {
+                console.error(`Error reading File ${fileType}:`, error);
+                statusMessage.textContent = `!Error in File ${fileType}: ${error.message}. Please try another file.`;
+                if (fileType === 'A') {
+                    dataA = [];
+                    headersA = [];
+                } else {
+                    dataB = [];
+                    headersB = [];
+                }
+            } finally {
+                checkReadyToCompare();
+            }
+        }
+
+        function checkReadyToCompare() {
+            const isReady = dataA.length > 0 && dataB.length > 0;
+            compareBtn.disabled = !isReady;
+            if (isReady) {
+                statusMessage.textContent = "Files are ready. Click 'Start Comparison'.";
+            }
+        }
+
+        fileAInput.addEventListener('change', (e) => handleFileInputChange(e, 'A'));
+        fileBInput.addEventListener('change', (e) => handleFileInputChange(e, 'B'));
+        compareBtn.addEventListener('click', startComparison);
+        downloadBtn.addEventListener('click', downloadResultFile);
+
+        // **********************************************
+        // 3. Core Comparison Logic
+        // **********************************************
+        function startComparison() {
+            compareBtn.disabled = true;
+            btnText.textContent = 'Processing...';
+            btnSpinner.classList.remove('hidden');
+            statusMessage.textContent = 'Comparing all columns... This may take time.';
+            resultsArea.classList.add('hidden');
+            matchList.innerHTML = ''; // Clear previous results
+            resultDataForDownload = []; // Clear previous download data
+
+            // Use setTimeout to allow the UI to update before the heavy computation
+            setTimeout(() => {
+                try {
+                    const allMatchingPairs = findAllMatchingPairs();
+                    
+                    if (allMatchingPairs.length > 0) {
+                        // NEW: Generate the full report data
+                        resultDataForDownload = buildFullReportData(allMatchingPairs);
+                    }
+                    
+                    displayResults(allMatchingPairs, resultDataForDownload);
+
+                } catch (error) {
+                    console.error("Comparison Error:", error);
+                    statusMessage.textContent = `!Error: Comparison failed. ${error.message}`;
+                } finally {
+                    compareBtn.disabled = false;
+                    btnText.textContent = 'Start Comparison';
+                    btnSpinner.classList.add('hidden');
+                }
+            }, 100);
+        }
+        
+        /**
+         * Finds all matching pairs and returns their headers and indices.
+         */
+        function findAllMatchingPairs() {
+            const allMatches = [];
+            
+            const colSetsA = headersA.map((_, colIndex) => {
+                const values = dataA
+                    .map(row => (row ? row[colIndex] : undefined))
+                    .filter(value => value !== undefined && value !== null)
+                    .map(value => String(value).trim().toUpperCase());
+                return new Set(values);
+            });
+
+            for (let j = 0; j < headersB.length; j++) {
+                for (let i = 0; i < headersA.length; i++) {
+                    
+                    const setA = colSetsA[i];
+                    if (!setA || setA.size === 0) continue; 
+                    
+                    let matchFound = false;
+                    for (const rowB of dataB) {
+                        if (!rowB) continue; 
+
+                        const valueB_raw = rowB[j];
+                        if (valueB_raw !== undefined && valueB_raw !== null) {
+                            const valueB = String(valueB_raw).trim().toUpperCase();
+                            if (setA.has(valueB)) {
+                                matchFound = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (matchFound) {
+                        allMatches.push({ 
+                            colA_header: headersA[i],
+                            colB_header: headersB[j],
+                            colA_index: i,
+                            colB_index: j
+                        });
+                    }
+                }
+            }
+            return allMatches;
+        }
+        
+        /**
+         * NEW: Builds the final data array for the Excel download
+         */
+        function buildFullReportData(allMatchingPairs) {
+            const finalOutputSheetData = [];
+            const finalHeaders = [];
+            const allColumnsA = [];
+            const allColumnsB = [];
+            let maxLength = 0;
+
+            // Collect all headers and column data first
+            allMatchingPairs.forEach(match => {
+                finalHeaders.push(`${match.colA_header} (from File A)`);
+                finalHeaders.push(`${match.colB_header} (from File B)`);
+                
+                const colA = dataA.map(row => (row ? row[match.colA_index] : ''));
+                const colB = dataB.map(row => (row ? row[match.colB_index] : ''));
+                
+                allColumnsA.push(colA);
+                allColumnsB.push(colB);
+                
+                maxLength = Math.max(maxLength, colA.length, colB.length);
+            });
+
+            finalOutputSheetData.push(finalHeaders); // Add header row
+
+            // Build the data row by row
+            for (let i = 0; i < maxLength; i++) {
+                const newRow = [];
+                for (let j = 0; j < allMatchingPairs.length; j++) {
+                    newRow.push(allColumnsA[j][i] ?? '');
+                    newRow.push(allColumnsB[j][i] ?? '');
+                }
+                finalOutputSheetData.push(newRow);
+            }
+            
+            return finalOutputSheetData;
+        }
+
+        // **********************************************
+        // 4. Display and Download Results
+        // **********************************************
+        function displayResults(allMatchingPairs, reportData) {
+            resultsArea.classList.remove('hidden');
+            
+            if (allMatchingPairs.length > 0) {
+                matchStatus.textContent = `Found ${allMatchingPairs.length} matching pair(s).`;
+                matchStatus.className = 'font-bold text-green-600';
+                statusMessage.textContent = 'Comparison successful! Report is ready to download.';
+                downloadBtn.disabled = false;
+
+                // Populate the list of *what* matched
+                allMatchingPairs.forEach(pair => {
+                    const li = document.createElement('li');
+                    li.innerHTML = `File A Column <strong class="text-indigo-700">"${pair.colA_header}"</strong> matches File B Column <strong class="text-blue-700">"${pair.colB_header}"</strong>`;
+                    matchList.appendChild(li);
+                });
+                
+                // Populate the preview table
+                populatePreview(reportData);
+
+            } else {
+                matchStatus.textContent = 'No Matches Found.';
+                matchStatus.className = 'font-bold text-orange-600';
+                statusMessage.textContent = 'Comparison complete. No common values were found between any columns.';
+                downloadBtn.disabled = true;
+                
+                const li = document.createElement('li');
+                li.textContent = 'No matching column pairs were found.';
+                li.className = 'text-gray-500 italic';
+                matchList.appendChild(li);
+                
+                // Clear preview table
+                previewTable.querySelector('thead').innerHTML = '';
+                previewTable.querySelector('tbody').innerHTML = '';
+            }
+        }
+
+        function populatePreview(reportData) {
+            const dataRows = reportData.slice(1); // All rows except header
+            const headers = reportData[0]; // Header row
+
+            const thead = previewTable.querySelector('thead');
+            thead.innerHTML = '';
+            let headerRowHTML = '<tr class="text-left">';
+            headers.forEach(header => {
+                headerRowHTML += `<th scope="col" class="px-3 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">${header}</th>`;
+            });
+            headerRowHTML += '</tr>';
+            thead.innerHTML = headerRowHTML;
+
+            const tbody = previewTable.querySelector('tbody');
+            tbody.innerHTML = '';
+            dataRows.slice(0, 10).forEach(row => { // Show first 10 rows
+                let rowHTML = '<tr class="hover:bg-indigo-50/20">';
+                row.forEach(cell => {
+                    const cellContent = cell ?? '-';
+                    rowHTML += `<td class="px-3 py-2 whitespace-nowrap text-sm text-gray-900">${cellContent}</td>`;
+                });
+                rowHTML += '</tr>';
+                tbody.innerHTML += rowHTML;
+            });
+        }
+
+        function downloadResultFile() {
+            if (resultDataForDownload.length === 0) {
+                statusMessage.textContent = 'No data to download!';
+                return;
+            }
+
+            const ws = XLSX.utils.aoa_to_sheet(resultDataForDownload);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Matching_Columns_Report");
+
+            const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'binary' });
+
+            function s2ab(s) {
+                const buf = new ArrayBuffer(s.length);
+                const view = new Uint8Array(buf);
+                for (let i = 0; i < s.length; i++) view[i] = s.charCodeAt(i) & 0xFF;
+                return buf;
+            }
+
+            const blob = new Blob([s2ab(wbout)], { type: "application/octet-stream" });
+            saveAs(blob, "Matching_Columns_Report.xlsx");
+        }
+    </script>
+</body>
+</html>
